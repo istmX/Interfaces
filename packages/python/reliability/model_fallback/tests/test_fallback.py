@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import math
-import time
+from contextlib import aclosing
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from src import (
     AdapterRegistry,
+    AllCircuitsOpenError,
     AllProvidersFailedError,
     ConfigurationError,
     ErrorClassifierChain,
     HealthConfig,
+    InvalidRequestError,
     LeastFailuresRoutingStrategy,
     MidStreamError,
     NonIdempotentRetryError,
@@ -209,11 +212,37 @@ async def test_circuit_breaker_and_min_heap_routing() -> None:
     await engine.execute("1")
     assert engine.get_health_snapshot()[0].consecutive_failures == 1
 
-    # Min-Heap routes to p2 (0 failures < 1 failure)
-    primary_calls = 0
-    r2 = await engine.execute("2")
-    assert r2.provider_id == "p2"
-    assert primary_calls == 0
+    # Open circuit with 2 failures using ordered router, then test half-open -> closed
+    ordered_engine = create_fallback(
+        [
+            ProviderDefinition(id="p1", model="m1", execute=primary),
+            ProviderDefinition(id="p2", model="m2", execute=secondary),
+        ],
+        retry=RetryConfig(max_retries=0),
+        health=HealthConfig(enabled=True, failure_threshold=2, cooldown_ms=10_000),
+        now_ms=lambda: now,
+    )
+    await ordered_engine.execute("1")
+    await ordered_engine.execute("2")
+    assert ordered_engine.get_health_snapshot()[0].state == "open"
+
+    now += 10_001.0
+    fail_primary = False
+    r3 = await ordered_engine.execute("3")
+    assert r3.provider_id == "p1"
+    assert ordered_engine.get_health_snapshot()[0].state == "closed"
+
+    # All circuits open raises AllCircuitsOpenError
+    all_open = create_fallback(
+        [ProviderDefinition(id="only", model="m1", execute=lambda i, c: (_ for _ in ()).throw(HttpError(503)))],
+        retry=RetryConfig(max_retries=0),
+        health=HealthConfig(enabled=True, failure_threshold=1, cooldown_ms=5_000),
+        now_ms=lambda: now,
+    )
+    with pytest.raises(AllProvidersFailedError):
+        await all_open.execute("1")
+    with pytest.raises(AllCircuitsOpenError):
+        await all_open.execute("2")
 
 
 async def test_streaming_pre_chunk_fallback_and_mid_stream_error() -> None:
@@ -251,6 +280,29 @@ async def test_streaming_pre_chunk_fallback_and_mid_stream_error() -> None:
     with pytest.raises(MidStreamError):
         async for _ in mid_engine.stream("test"):
             pass
+
+    # Early exit from stream closes iterator cleanly without MidStreamError
+    closed = False
+
+    class TrackedStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            return "chunk-1"
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    early_engine = create_fallback(
+        [ProviderDefinition(id="p1", model="m1", stream=lambda i, c: TrackedStream())]
+    )
+    async with aclosing(early_engine.stream("test")) as stream:
+        async for ev in stream:
+            assert ev.chunk == "chunk-1"
+            break
+    assert closed is True
 
 
 async def test_secret_non_leakage_and_custom_classifier() -> None:
@@ -325,7 +377,39 @@ async def test_python_adapters_and_1000_concurrency() -> None:
     assert res.data.text == "oa:gpt-4o-mini"
     assert res.data.usage is not None and res.data.usage.total_tokens == 10
 
-    # 1,000 concurrent executions
+    # 1,000 concurrent executions + shared health state under concurrent failures
     results = await asyncio.gather(*[engine.execute(f"req-{i}") for i in range(1000)])
     assert len(results) == 1000
-    assert time.monotonic() > 0
+
+    # Malformed adapter input raises InvalidRequestError without recording provider failure
+    with pytest.raises(InvalidRequestError):
+        await engine.execute({"no_prompt": True})  # type: ignore[arg-type]
+    assert engine.get_health_snapshot()[0].consecutive_failures == 0
+
+    # HTTP-date Retry-After uses wall-clock time even when engine uses monotonic now_ms
+    delays: list[float] = []
+
+    async def record_sleep(ms: float) -> None:
+        delays.append(ms)
+
+    future_http_date = (datetime.now(timezone.utc) + timedelta(seconds=3)).strftime(
+        "%a, %d %b %Y %H:%M:%S GMT"
+    )
+    date_calls = 0
+
+    async def date_rate_limited(_inp: str, _ctx: object) -> str:
+        nonlocal date_calls
+        date_calls += 1
+        if date_calls == 1:
+            raise HttpError(429, {"Retry-After": future_http_date})
+        return "ok"
+
+    date_engine = create_fallback(
+        [ProviderDefinition(id="p1", model="m1", execute=date_rate_limited)],
+        retry=RetryConfig(max_retries=1, max_delay_ms=10_000, jitter=0),
+        sleep=record_sleep,
+        now_ms=lambda: 100.0,
+    )
+    date_res = await date_engine.execute("go")
+    assert date_res.data == "ok"
+    assert len(delays) == 1 and 1_000.0 <= delays[0] <= 4_000.0

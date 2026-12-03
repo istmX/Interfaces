@@ -135,35 +135,46 @@ describe("model-fallback", () => {
         ],
       });
 
-      await expect(engine.execute("test")).rejects.toBeInstanceOf(
-        AllProvidersFailedError
-      );
+      try {
+        await engine.execute("test");
+        expect.unreachable("Expected AllProvidersFailedError");
+      } catch (err) {
+        expect(err).toBeInstanceOf(AllProvidersFailedError);
+        const allErr = err as AllProvidersFailedError;
+        expect(allErr.cause).toBeUndefined();
+        expect(allErr.attempts.map((a) => [a.providerId, a.reason])).toEqual([
+          ["p1", "server_error_500"],
+          ["p2", "server_error_502"],
+        ]);
+        expect(allErr.attempts.every((a) => a.error === undefined)).toBe(true);
+      }
     });
   });
 
   describe("error classification & Retry-After", () => {
-    it("does not retry or fall back on permanent 401/403/400 errors", async () => {
-      const secondaryExec = vi.fn(async () => "should-not-run");
-      const engine = createFallback<string, string>({
-        sleep: async () => {},
-        retry: { maxRetries: 3 },
-        providers: [
-          {
-            id: "primary",
-            model: "m1",
-            execute: async () => {
-              throw httpError(401, undefined, "Invalid API key");
-            },
-          },
-          { id: "secondary", model: "m2", execute: secondaryExec },
-        ],
-      });
+    it.each([400, 401, 403])(
+      "does not retry or fall back on permanent %i error",
+      async (status) => {
+        const primaryExec = vi.fn(async () => {
+          throw httpError(status, undefined, `Permanent ${status}`);
+        });
+        const secondaryExec = vi.fn(async () => "should-not-run");
+        const engine = createFallback<string, string>({
+          sleep: async () => {},
+          retry: { maxRetries: 3 },
+          providers: [
+            { id: "primary", model: "m1", execute: primaryExec },
+            { id: "secondary", model: "m2", execute: secondaryExec },
+          ],
+        });
 
-      await expect(engine.execute("hi")).rejects.toThrow("Invalid API key");
-      expect(secondaryExec).not.toHaveBeenCalled();
-    });
+        await expect(engine.execute("hi")).rejects.toThrow(`Permanent ${status}`);
+        expect(primaryExec).toHaveBeenCalledTimes(1);
+        expect(secondaryExec).not.toHaveBeenCalled();
+      }
+    );
 
-    it("respects Retry-After header on 429 and caps at maxDelayMs", async () => {
+    it("waits full Retry-After when within maxDelayMs and skips retry when it exceeds maxDelayMs", async () => {
       const sleep = vi.fn(async () => {});
       let calls = 0;
 
@@ -178,16 +189,22 @@ describe("model-fallback", () => {
               calls += 1;
               if (calls === 1) throw httpError(429, { "Retry-After": "2" });
               if (calls === 2) throw httpError(429, { "Retry-After": "120" });
-              return "ok";
+              return "unreachable";
             },
+          },
+          {
+            id: "secondary",
+            model: "m2",
+            execute: async () => "fallback-ok",
           },
         ],
       });
 
       const res = await engine.execute("rate-limit");
-      expect(res.data).toBe("ok");
+      expect(res.providerId).toBe("secondary");
+      expect(res.data).toBe("fallback-ok");
+      expect(sleep).toHaveBeenCalledTimes(1);
       expect(sleep).toHaveBeenNthCalledWith(1, 2000, undefined);
-      expect(sleep).toHaveBeenNthCalledWith(2, 5000, undefined);
     });
 
     it("parses numeric and HTTP-date Retry-After headers", () => {
@@ -458,6 +475,101 @@ describe("model-fallback", () => {
         disposition: "fatal",
         reason: "custom_quota_hard",
       });
+    });
+  });
+
+  describe("review hardening regressions", () => {
+    it("allows only one active half-open probe and ignores stale successes when open", async () => {
+      let nowMs = 0;
+      const engine = createFallback<string, string>({
+        now: () => nowMs,
+        health: { failureThreshold: 1, cooldownMs: 1000 },
+        providers: [{ id: "p1", model: "m1", execute: async () => "ok" }],
+      });
+
+      engine.health.recordFailure("p1");
+      expect(engine.getHealthSnapshot()[0]?.state).toBe("open");
+      expect(engine.health.recordSuccess("p1")).toBe(false);
+      expect(engine.getHealthSnapshot()[0]?.state).toBe("open");
+
+      nowMs += 1001;
+      const first = engine.health.tryAcquireAttempt("p1");
+      const second = engine.health.tryAcquireAttempt("p1");
+      expect(first.allowed).toBe(true);
+      expect(second.allowed).toBe(false);
+
+      engine.health.releaseProbe("p1", first.generation);
+      const third = engine.health.tryAcquireAttempt("p1");
+      expect(third.allowed).toBe(true);
+    });
+
+    it("skips providers missing execute/stream and throws only if none support the operation", async () => {
+      const engine = createFallback<string, string, string>({
+        providers: [
+          { id: "stream-only", model: "m1", async *stream() { yield "a"; } },
+          { id: "exec-only", model: "m2", execute: async () => "exec-ok" },
+        ],
+      });
+
+      const execRes = await engine.execute("hi");
+      expect(execRes.providerId).toBe("exec-only");
+
+      const chunks: string[] = [];
+      for await (const ev of engine.stream("hi")) {
+        chunks.push(ev.chunk);
+      }
+      expect(chunks).toEqual(["a"]);
+
+      const noExec = createFallback<string, string, string>({
+        providers: [{ id: "s", model: "m1", async *stream() { yield "a"; } }],
+      });
+      await expect(noExec.execute("hi")).rejects.toBeInstanceOf(ConfigurationError);
+    });
+
+    it("does not catch onSuccess hook errors as provider failures", async () => {
+      const secondaryExec = vi.fn(async () => "should-not-run");
+      const engine = createFallback<string, string>({
+        hooks: {
+          onSuccess: () => {
+            throw new Error("observer_boom");
+          },
+        },
+        providers: [
+          { id: "p1", model: "m1", execute: async () => "ok" },
+          { id: "p2", model: "m2", execute: secondaryExec },
+        ],
+      });
+
+      await expect(engine.execute("hi")).rejects.toThrow("observer_boom");
+      expect(secondaryExec).not.toHaveBeenCalled();
+    });
+
+    it("settles execute immediately on caller abort even if provider ignores ctx.signal", async () => {
+      const controller = new AbortController();
+      const engine = createFallback<string, string>({
+        timeoutMs: 5000,
+        providers: [
+          {
+            id: "unresponsive",
+            model: "m1",
+            execute: () => new Promise(() => {}),
+          },
+        ],
+      });
+
+      setTimeout(() => controller.abort(new DOMException("Cancelled", "AbortError")), 15);
+      await expect(
+        engine.execute("hi", { signal: controller.signal })
+      ).rejects.toThrow("Cancelled");
+    });
+
+    it("rejects timeoutMs beyond 32-bit timer limit", () => {
+      expect(() =>
+        createFallback({
+          timeoutMs: 2_147_483_648,
+          providers: [{ id: "p1", model: "m1", execute: async () => "ok" }],
+        })
+      ).toThrow(ConfigurationError);
     });
   });
 });

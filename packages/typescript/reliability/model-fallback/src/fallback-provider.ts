@@ -206,16 +206,16 @@ export class AllProvidersFailedError extends FallbackError {
   readonly attempts: AttemptRecord[];
 
   constructor(attempts: AttemptRecord[]) {
-    const summary = attempts
+    const sanitized = attempts.map(({ error: _raw, ...rest }) => rest);
+    const summary = sanitized
       .map((a) => `${a.providerId}#${a.attempt}(${a.reason ?? "failed"})`)
       .join(", ");
     super(
       `All configured providers failed: ${summary || "no attempts executed"}.`,
-      "ALL_PROVIDERS_FAILED",
-      { cause: attempts.at(-1)?.error }
+      "ALL_PROVIDERS_FAILED"
     );
     this.name = "AllProvidersFailedError";
-    this.attempts = attempts;
+    this.attempts = sanitized;
   }
 }
 
@@ -330,6 +330,9 @@ function extractRetryAfterMs(
 
 class InstanceErrorClassifier implements ErrorClassifier {
   classify(error: unknown): ClassifiedError | undefined {
+    if (error instanceof ConfigurationError) {
+      return { disposition: "fatal", reason: "configuration_error" };
+    }
     if (error instanceof TimeoutError) {
       return { disposition: "retry", reason: "timeout" };
     }
@@ -457,7 +460,7 @@ export class ExponentialBackoffStrategy implements BackoffStrategy {
 
   computeDelayMs(retryIndex: number, retryAfterMs?: number): number {
     if (retryAfterMs !== undefined && retryAfterMs >= 0) {
-      return Math.min(retryAfterMs, this.maxDelayMs);
+      return retryAfterMs;
     }
 
     const exp = this.baseDelayMs * this.backoffFactor ** retryIndex;
@@ -483,6 +486,8 @@ interface InternalHealthEntry {
   state: CircuitState;
   consecutiveFailures: number;
   openedAtMs?: number;
+  generation: number;
+  probeInFlight: boolean;
 }
 
 interface StateTransitionContext {
@@ -508,6 +513,8 @@ class ClosedStateHandler implements CircuitStateHandler {
     }
     entry.state = "open";
     entry.openedAtMs = ctx.now();
+    entry.generation += 1;
+    entry.probeInFlight = false;
     return true;
   }
 }
@@ -519,25 +526,30 @@ class OpenStateHandler implements CircuitStateHandler {
       return false;
     }
     entry.state = "half_open";
+    entry.probeInFlight = false;
     return true;
   }
 
   onFailure(entry: InternalHealthEntry, ctx: StateTransitionContext): boolean {
     entry.consecutiveFailures += 1;
     entry.openedAtMs = ctx.now();
+    entry.generation += 1;
+    entry.probeInFlight = false;
     return false;
   }
 }
 
 class HalfOpenStateHandler implements CircuitStateHandler {
-  canAttempt(): boolean {
-    return true;
+  canAttempt(entry: InternalHealthEntry): boolean {
+    return !entry.probeInFlight;
   }
 
   onFailure(entry: InternalHealthEntry, ctx: StateTransitionContext): boolean {
     entry.consecutiveFailures += 1;
     entry.state = "open";
     entry.openedAtMs = ctx.now();
+    entry.generation += 1;
+    entry.probeInFlight = false;
     return true;
   }
 }
@@ -565,7 +577,12 @@ export class ProviderHealthTracker {
   private getOrCreate(providerId: string): InternalHealthEntry {
     let entry = this.entries.get(providerId);
     if (!entry) {
-      entry = { state: "closed", consecutiveFailures: 0 };
+      entry = {
+        state: "closed",
+        consecutiveFailures: 0,
+        generation: 0,
+        probeInFlight: false,
+      };
       this.entries.set(providerId, entry);
     }
     return entry;
@@ -577,12 +594,45 @@ export class ProviderHealthTracker {
     return STATE_HANDLERS.get(entry.state)!.canAttempt(entry, this.ctx);
   }
 
-  recordSuccess(providerId: string): boolean {
+  /**
+   * Reserves an attempt slot at dispatch time, enforcing a single active half-open probe.
+   */
+  tryAcquireAttempt(providerId: string): { allowed: boolean; generation: number } {
+    if (!this.enabled) return { allowed: true, generation: 0 };
     const entry = this.getOrCreate(providerId);
+    if (!STATE_HANDLERS.get(entry.state)!.canAttempt(entry, this.ctx)) {
+      return { allowed: false, generation: entry.generation };
+    }
+    if (entry.state === "half_open") {
+      entry.probeInFlight = true;
+    }
+    return { allowed: true, generation: entry.generation };
+  }
+
+  /**
+   * Releases a half-open probe reservation if the attempt was cancelled or abandoned.
+   */
+  releaseProbe(providerId: string, generation: number): void {
+    const entry = this.entries.get(providerId);
+    if (entry && entry.generation === generation && entry.state === "half_open") {
+      entry.probeInFlight = false;
+    }
+  }
+
+  recordSuccess(providerId: string, generation?: number): boolean {
+    const entry = this.getOrCreate(providerId);
+    if (entry.state === "open") {
+      return false;
+    }
+    if (generation !== undefined && generation !== entry.generation) {
+      return false;
+    }
     const wasOpen = entry.state !== "closed";
     entry.state = "closed";
     entry.consecutiveFailures = 0;
     entry.openedAtMs = undefined;
+    entry.probeInFlight = false;
+    entry.generation += 1;
     return wasOpen;
   }
 
@@ -771,6 +821,9 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const STREAM_CLEANUP_TIMEOUT_MS = 250;
+
 function validateOptions<TInput, TOutput, TChunk, TConfig>(
   options: FallbackOptions<TInput, TOutput, TChunk, TConfig>
 ): void {
@@ -795,10 +848,12 @@ function validateOptions<TInput, TOutput, TChunk, TConfig>(
 
     if (
       provider.timeoutMs !== undefined &&
-      (!Number.isFinite(provider.timeoutMs) || provider.timeoutMs <= 0)
+      (!Number.isFinite(provider.timeoutMs) ||
+        provider.timeoutMs <= 0 ||
+        provider.timeoutMs > MAX_TIMER_DELAY_MS)
     ) {
       throw new ConfigurationError(
-        `Provider "${provider.id}" timeoutMs must be a finite number greater than 0.`
+        `Provider "${provider.id}" timeoutMs must be a finite number between 1 and ${MAX_TIMER_DELAY_MS}.`
       );
     }
     if (
@@ -813,10 +868,12 @@ function validateOptions<TInput, TOutput, TChunk, TConfig>(
 
   if (
     options.timeoutMs !== undefined &&
-    (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)
+    (!Number.isFinite(options.timeoutMs) ||
+      options.timeoutMs <= 0 ||
+      options.timeoutMs > MAX_TIMER_DELAY_MS)
   ) {
     throw new ConfigurationError(
-      "timeoutMs must be a finite number greater than 0."
+      `timeoutMs must be a finite number between 1 and ${MAX_TIMER_DELAY_MS}.`
     );
   }
   if (
@@ -841,6 +898,7 @@ export class FallbackEngine<
   >[];
   private readonly defaultTimeoutMs: number;
   private readonly defaultMaxRetries: number;
+  private readonly maxDelayMs: number;
   private readonly classifyError: (error: unknown) => ClassifiedError;
   private readonly backoff: BackoffStrategy;
   private readonly router: RoutingStrategy<TInput, TOutput, TChunk, TConfig>;
@@ -856,6 +914,7 @@ export class FallbackEngine<
     this.providers = [...options.providers];
     this.defaultTimeoutMs = options.timeoutMs ?? 30_000;
     this.defaultMaxRetries = options.retry?.maxRetries ?? 1;
+    this.maxDelayMs = options.retry?.maxDelayMs ?? 10_000;
     this.now = options.now ?? Date.now;
     this.classifyError =
       options.classifyError ?? ((err) => defaultClassifyError(err, this.now()));
@@ -874,17 +933,35 @@ export class FallbackEngine<
     externalSignal?: AbortSignal
   ): {
     signal: AbortSignal;
-    timeoutPromise: Promise<never>;
+    deadlinePromise: Promise<never>;
+    abortAttempt: (reason?: unknown) => void;
     cleanup: () => void;
   } {
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let rejectDeadline!: (reason?: unknown) => void;
+
+    const deadlinePromise = new Promise<never>((_, reject) => {
+      rejectDeadline = reject;
+    });
+
+    const triggerReject = (reason: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (!controller.signal.aborted) {
+        controller.abort(reason);
+      }
+      rejectDeadline(reason);
+    };
 
     const onExternalAbort = () => {
-      controller.abort(externalSignal?.reason);
+      triggerReject(abortReason(externalSignal));
     };
+
     if (externalSignal) {
       if (externalSignal.aborted) {
-        controller.abort(externalSignal.reason);
+        triggerReject(abortReason(externalSignal));
       } else {
         externalSignal.addEventListener("abort", onExternalAbort, {
           once: true,
@@ -892,21 +969,65 @@ export class FallbackEngine<
       }
     }
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
+    if (!settled) {
       timer = setTimeout(() => {
-        const timeoutErr = new TimeoutError(providerId, timeoutMs);
-        controller.abort(timeoutErr);
-        reject(timeoutErr);
+        triggerReject(new TimeoutError(providerId, timeoutMs));
       }, timeoutMs);
-    });
+    }
+
+    const abortAttempt = (reason?: unknown) => {
+      if (!controller.signal.aborted) {
+        controller.abort(reason ?? new DOMException("Aborted", "AbortError"));
+      }
+    };
 
     const cleanup = () => {
+      settled = true;
       if (timer !== undefined) clearTimeout(timer);
       externalSignal?.removeEventListener("abort", onExternalAbort);
     };
 
-    return { signal: controller.signal, timeoutPromise, cleanup };
+    return { signal: controller.signal, deadlinePromise, abortAttempt, cleanup };
+  }
+
+  private raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      return Promise.reject(abortReason(signal));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        reject(abortReason(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (val) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  private async closeIteratorBounded<T>(
+    iterator: AsyncIterator<T> | undefined
+  ): Promise<void> {
+    if (!iterator?.return) return;
+    const returnPromise = Promise.resolve(iterator.return()).catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        returnPromise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STREAM_CLEANUP_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   private recordProviderFailure(providerId: string): void {
@@ -924,8 +1045,8 @@ export class FallbackEngine<
     });
   }
 
-  private recordProviderSuccess(providerId: string): void {
-    const closed = this.health.recordSuccess(providerId);
+  private recordProviderSuccess(providerId: string, generation?: number): void {
+    const closed = this.health.recordSuccess(providerId, generation);
     if (!closed) return;
 
     this.logger?.info?.({ providerId }, "Provider circuit closed");
@@ -943,23 +1064,33 @@ export class FallbackEngine<
     const overallStart = this.now();
     const idempotent = options.idempotent ?? true;
     const attempts: AttemptRecord[] = [];
-    const primaryId = this.providers[0]!.id;
-    const candidates = this.router.selectProviders(this.providers, this.health);
+    const supported = this.providers.filter((p) => Boolean(p.execute));
+    if (supported.length === 0) {
+      throw new ConfigurationError(
+        "No configured provider implements execute()."
+      );
+    }
+
+    const primaryId = supported[0]!.id;
+    const candidates = this.router.selectProviders(supported, this.health);
 
     for (let pIndex = 0; pIndex < candidates.length; pIndex++) {
       const provider = candidates[pIndex]!;
-      if (!provider.execute) {
-        throw new ConfigurationError(
-          `Provider "${provider.id}" does not implement execute().`
-        );
-      }
-
       const maxRetries = provider.maxRetries ?? this.defaultMaxRetries;
       const timeoutMs = provider.timeoutMs ?? this.defaultTimeoutMs;
 
       for (let retryIdx = 0; retryIdx <= maxRetries; retryIdx++) {
         if (options.signal?.aborted) {
           throw abortReason(options.signal);
+        }
+
+        const admission = this.health.tryAcquireAttempt(provider.id);
+        if (!admission.allowed) {
+          this.logger?.debug?.(
+            { providerId: provider.id },
+            "Skipping provider denied by circuit admission"
+          );
+          break;
         }
 
         const attemptNum = retryIdx + 1;
@@ -970,11 +1101,14 @@ export class FallbackEngine<
           attempt: attemptNum,
         });
 
-        const { signal, timeoutPromise, cleanup } = this.createAttemptSignal(
+        const { signal, deadlinePromise, cleanup } = this.createAttemptSignal(
           provider.id,
           timeoutMs,
           options.signal
         );
+
+        let succeeded = false;
+        let resultData!: TOutput;
 
         try {
           const ctx: ProviderContext<TConfig> = {
@@ -985,41 +1119,18 @@ export class FallbackEngine<
             config: provider.config,
           };
 
-          const data = await Promise.race([
-            provider.execute(input, ctx),
-            timeoutPromise,
+          resultData = await Promise.race([
+            provider.execute!(input, ctx),
+            deadlinePromise,
           ]);
-
-          cleanup();
-          this.recordProviderSuccess(provider.id);
-
-          attempts.push({
-            providerId: provider.id,
-            model: provider.model,
-            attempt: attemptNum,
-            durationMs: this.now() - attemptStart,
-            success: true,
-          });
-
-          const totalLatencyMs = this.now() - overallStart;
-          const fallbackUsed = provider.id !== primaryId;
-          this.hooks?.onSuccess?.({
-            providerId: provider.id,
-            model: provider.model,
-            latencyMs: totalLatencyMs,
-            fallbackUsed,
-          });
-
-          return {
-            data,
-            providerId: provider.id,
-            model: provider.model,
-            fallbackUsed,
-            latencyMs: totalLatencyMs,
-            attempts,
-          };
+          succeeded = true;
         } catch (error) {
           cleanup();
+          if (options.signal?.aborted) {
+            this.health.releaseProbe(provider.id, admission.generation);
+            throw abortReason(options.signal);
+          }
+
           const classified = this.classifyError(error);
           const record: AttemptRecord = {
             providerId: provider.id,
@@ -1035,15 +1146,25 @@ export class FallbackEngine<
           this.hooks?.onAttemptError?.(record);
 
           if (classified.disposition === "fatal") {
+            this.health.releaseProbe(provider.id, admission.generation);
             throw error;
           }
           if (!idempotent) {
+            this.health.releaseProbe(provider.id, admission.generation);
             throw new NonIdempotentRetryError(provider.id, error);
           }
 
           this.recordProviderFailure(provider.id);
 
-          if (classified.disposition === "retry" && retryIdx < maxRetries) {
+          const exceedsWaitBudget =
+            classified.retryAfterMs !== undefined &&
+            classified.retryAfterMs > this.maxDelayMs;
+
+          if (
+            classified.disposition === "retry" &&
+            retryIdx < maxRetries &&
+            !exceedsWaitBudget
+          ) {
             const delayMs = this.backoff.computeDelayMs(
               retryIdx,
               classified.retryAfterMs
@@ -1079,6 +1200,37 @@ export class FallbackEngine<
           }
           break;
         }
+
+        if (succeeded) {
+          cleanup();
+          this.recordProviderSuccess(provider.id, admission.generation);
+
+          attempts.push({
+            providerId: provider.id,
+            model: provider.model,
+            attempt: attemptNum,
+            durationMs: this.now() - attemptStart,
+            success: true,
+          });
+
+          const totalLatencyMs = this.now() - overallStart;
+          const fallbackUsed = provider.id !== primaryId;
+          this.hooks?.onSuccess?.({
+            providerId: provider.id,
+            model: provider.model,
+            latencyMs: totalLatencyMs,
+            fallbackUsed,
+          });
+
+          return {
+            data: resultData,
+            providerId: provider.id,
+            model: provider.model,
+            fallbackUsed,
+            latencyMs: totalLatencyMs,
+            attempts,
+          };
+        }
       }
     }
 
@@ -1091,16 +1243,17 @@ export class FallbackEngine<
   ): AsyncGenerator<StreamEvent<TChunk>, void, unknown> {
     const idempotent = options.idempotent ?? true;
     const attempts: AttemptRecord[] = [];
-    const candidates = this.router.selectProviders(this.providers, this.health);
+    const supported = this.providers.filter((p) => Boolean(p.stream));
+    if (supported.length === 0) {
+      throw new ConfigurationError(
+        "No configured provider implements stream()."
+      );
+    }
+
+    const candidates = this.router.selectProviders(supported, this.health);
 
     for (let pIndex = 0; pIndex < candidates.length; pIndex++) {
       const provider = candidates[pIndex]!;
-      if (!provider.stream) {
-        throw new ConfigurationError(
-          `Provider "${provider.id}" does not implement stream().`
-        );
-      }
-
       const maxRetries = provider.maxRetries ?? this.defaultMaxRetries;
       const timeoutMs = provider.timeoutMs ?? this.defaultTimeoutMs;
 
@@ -1109,9 +1262,15 @@ export class FallbackEngine<
           throw abortReason(options.signal);
         }
 
+        const admission = this.health.tryAcquireAttempt(provider.id);
+        if (!admission.allowed) {
+          break;
+        }
+
         const attemptNum = retryIdx + 1;
         const attemptStart = this.now();
         let chunksEmitted = 0;
+        let completedNormally = false;
 
         this.hooks?.onAttemptStart?.({
           providerId: provider.id,
@@ -1119,11 +1278,8 @@ export class FallbackEngine<
           attempt: attemptNum,
         });
 
-        const { signal, timeoutPromise, cleanup } = this.createAttemptSignal(
-          provider.id,
-          timeoutMs,
-          options.signal
-        );
+        const { signal, deadlinePromise, abortAttempt, cleanup } =
+          this.createAttemptSignal(provider.id, timeoutMs, options.signal);
 
         let iterator: AsyncIterator<TChunk> | undefined;
         try {
@@ -1136,16 +1292,19 @@ export class FallbackEngine<
           };
 
           const iterable = await Promise.race([
-            Promise.resolve(provider.stream(input, ctx)),
-            timeoutPromise,
+            Promise.resolve(provider.stream!(input, ctx)),
+            deadlinePromise,
           ]);
           iterator = iterable[Symbol.asyncIterator]();
 
           while (true) {
-            const nextResult = await Promise.race([
+            if (signal.aborted) {
+              throw abortReason(signal);
+            }
+            const nextResult = await this.raceWithSignal(
               iterator.next(),
-              timeoutPromise,
-            ]);
+              signal
+            );
             if (nextResult.done) break;
             chunksEmitted += 1;
             yield {
@@ -1155,10 +1314,16 @@ export class FallbackEngine<
             };
           }
 
-          this.recordProviderSuccess(provider.id);
+          completedNormally = true;
+          cleanup();
+          this.recordProviderSuccess(provider.id, admission.generation);
           return;
         } catch (error) {
           cleanup();
+          if (options.signal?.aborted) {
+            this.health.releaseProbe(provider.id, admission.generation);
+            throw abortReason(options.signal);
+          }
 
           if (chunksEmitted > 0) {
             this.recordProviderFailure(provider.id);
@@ -1180,15 +1345,25 @@ export class FallbackEngine<
           this.hooks?.onAttemptError?.(record);
 
           if (classified.disposition === "fatal") {
+            this.health.releaseProbe(provider.id, admission.generation);
             throw error;
           }
           if (!idempotent) {
+            this.health.releaseProbe(provider.id, admission.generation);
             throw new NonIdempotentRetryError(provider.id, error);
           }
 
           this.recordProviderFailure(provider.id);
 
-          if (classified.disposition === "retry" && retryIdx < maxRetries) {
+          const exceedsWaitBudget =
+            classified.retryAfterMs !== undefined &&
+            classified.retryAfterMs > this.maxDelayMs;
+
+          if (
+            classified.disposition === "retry" &&
+            retryIdx < maxRetries &&
+            !exceedsWaitBudget
+          ) {
             const delayMs = this.backoff.computeDelayMs(
               retryIdx,
               classified.retryAfterMs
@@ -1207,8 +1382,12 @@ export class FallbackEngine<
           }
           break;
         } finally {
+          if (!completedNormally) {
+            abortAttempt();
+            this.health.releaseProbe(provider.id, admission.generation);
+          }
           cleanup();
-          await iterator?.return?.().catch(() => {});
+          await this.closeIteratorBounded(iterator);
         }
       }
     }

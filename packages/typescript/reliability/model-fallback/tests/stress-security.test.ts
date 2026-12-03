@@ -59,35 +59,36 @@ describe("stress, performance, edge-cases & security", () => {
     }
   });
 
-  it("caps extreme Retry-After values and ignores negative or malformed ones", async () => {
+  it("skips retry when Retry-After exceeds maxDelayMs and ignores malformed/negative values", async () => {
     expect(parseRetryAfterMs("-5")).toBeUndefined();
     expect(parseRetryAfterMs("not-a-date")).toBeUndefined();
 
     const sleep = vi.fn(async () => {});
-    let call = 0;
     const engine = createFallback<string, string>({
       sleep,
       retry: { maxRetries: 1, maxDelayMs: 2500, jitter: 0 },
       providers: [
         {
           id: "groq",
-          model: "llama-3.3-70b-versatile",
+          model: "qwen/qwen3.8-27b",
           execute: async () => {
-            call += 1;
-            if (call === 1) {
-              throw Object.assign(new Error("Rate limit"), {
-                status: 429,
-                headers: { "Retry-After": "999999" },
-              });
-            }
-            return "ok";
+            throw Object.assign(new Error("Rate limit"), {
+              status: 429,
+              headers: { "Retry-After": "999999" },
+            });
           },
+        },
+        {
+          id: "backup",
+          model: "m2",
+          execute: async () => "fallback-ok",
         },
       ],
     });
 
-    await engine.execute("test");
-    expect(sleep).toHaveBeenCalledWith(2500, undefined);
+    const res = await engine.execute("test");
+    expect(res.providerId).toBe("backup");
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it("closes underlying stream iterator cleanly when consumer breaks early", async () => {

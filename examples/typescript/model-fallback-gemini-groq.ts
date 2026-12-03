@@ -10,14 +10,16 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createFallback,
   type ProviderContext,
 } from "../../packages/typescript/reliability/model-fallback/src/fallback-provider";
 
 function loadRootEnv(): void {
-  const envPath = resolve(import.meta.dirname, "../../.env");
+  const currentDir = dirname(fileURLToPath(import.meta.url));
+  const envPath = resolve(currentDir, "../../.env");
   if (!existsSync(envPath)) return;
 
   for (const rawLine of readFileSync(envPath, "utf8").split(/\r?\n/)) {
@@ -55,11 +57,14 @@ async function callGemini(
     throw Object.assign(new Error("Missing GEMINI_API_KEY"), { status: 401 });
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${ctx.model}:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${ctx.model}:generateContent`;
   const res = await fetch(url, {
     method: "POST",
     signal: ctx.signal,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
     body: JSON.stringify({
       contents: [{ parts: [{ text: input.prompt }] }],
     }),
@@ -70,9 +75,15 @@ async function callGemini(
   }
 
   const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
   };
-  return json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  const parts = json.candidates?.[0]?.content?.parts ?? [];
+  return parts
+    .filter((part) => !part.thought && typeof part.text === "string")
+    .map((part) => part.text as string)
+    .join("");
 }
 
 async function callGroq(

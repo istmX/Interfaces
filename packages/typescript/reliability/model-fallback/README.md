@@ -6,12 +6,13 @@ Source-first, standalone AI model provider fallback for TypeScript. Zero runtime
 
 - **Multi-provider fallback:** Ordered primary and fallback providers with model-specific config and timeouts.
 - **Error classification:** Distinguishes permanent errors (`400`, `401`, `403`, `404`, `422`) from eligible transient failures (`429`, `408`, `5xx`, timeouts, network errors).
-- **Retries & `Retry-After`:** Exponential backoff with jitter that respects provider `Retry-After` headers (seconds or HTTP-date), capped at `maxDelayMs`.
+- **Retries & `Retry-After`:** Exponential backoff with jitter. `maxDelayMs` acts as a retry wait budget—if a server's `Retry-After` exceeds `maxDelayMs`, the engine skips the same-provider retry and falls back immediately instead of retrying early.
 - **Timeout handling:** Per-provider `AbortController` timeouts that cleanly cancel hung requests.
 - **Idempotency guard:** `idempotent: false` prevents duplicate execution on non-idempotent operations.
 - **Circuit-breaker health tracking:** Tracks consecutive failures, skips open circuits during cooldown, and probes via half-open state.
 - **Streaming support:** Falls back on pre-chunk failures; throws `MidStreamError` on mid-stream failures instead of stitching two models together.
-- **Observability:** Lifecycle hooks (`onAttemptStart`, `onAttemptError`, `onFallback`, `onSuccess`, `onCircuitOpen`, `onCircuitClose`) and a `pino`-compatible `logger`.
+- **Observability:** Lifecycle hooks (`onAttemptStart`, `onAttemptError`, `onFallback`, `onSuccess`, `onCircuitOpen`, `onCircuitClose`) and a `pino`-compatible `logger`. Note: for `stream()`, `onSuccess` is not emitted (chunks are yielded incrementally) and post-chunk `MidStreamError` failures do not emit `onAttemptError`.
+- **Caller-owned runnables:** Built-in adapters (`fromOpenAI`, `fromAnthropic`, `fromVercelAI`) force `maxRetries: 0` on the underlying SDK; for caller-owned runnables (such as `fromLangChain`), configure `maxRetries: 0` on the runnable so retries are controlled solely by `FallbackEngine`.
 
 ## Quick Start
 

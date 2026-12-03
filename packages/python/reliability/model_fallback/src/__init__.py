@@ -1,4 +1,5 @@
 from .fallback_provider import (
+    AllCircuitsOpenError,
     AllProvidersFailedError,
     AttemptRecord,
     BackoffStrategy,
@@ -14,6 +15,7 @@ from .fallback_provider import (
     FallbackHooks,
     FallbackResult,
     HealthConfig,
+    InvalidRequestError,
     LeastFailuresRoutingStrategy,
     MidStreamError,
     NonIdempotentRetryError,
@@ -32,6 +34,7 @@ from .fallback_provider import (
 )
 from .provider_adapters import (
     AdapterInput,
+    AdapterProvider,
     AdapterRegistry,
     AnthropicAdapter,
     BaseProviderAdapter,
@@ -50,7 +53,9 @@ from .provider_adapters import (
 
 __all__ = [
     "AdapterInput",
+    "AdapterProvider",
     "AdapterRegistry",
+    "AllCircuitsOpenError",
     "AllProvidersFailedError",
     "AnthropicAdapter",
     "AttemptRecord",
@@ -69,6 +74,7 @@ __all__ = [
     "FallbackResult",
     "GeminiRestAdapter",
     "HealthConfig",
+    "InvalidRequestError",
     "LangChainAdapter",
     "LeastFailuresRoutingStrategy",
     "MidStreamError",

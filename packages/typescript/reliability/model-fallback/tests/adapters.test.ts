@@ -121,6 +121,40 @@ describe("provider-adapters", () => {
     });
     const vercelRes = await vercelOkEngine.execute("hello");
     expect(vercelRes.data.text).toBe("vercel-ok");
+
+    const v5Engine = createFallback<AdapterInput, NormalizedAIResponse>({
+      providers: [
+        fromVercelAI({
+          model: "gpt-4o-mini",
+          sdkModel: { provider: "mock" },
+          generateText: async () => ({
+            text: "v5-ok",
+            usage: { inputTokens: 8, outputTokens: 12, totalTokens: 20 },
+          }),
+        }),
+      ],
+    });
+    const v5Res = await v5Engine.execute("hello");
+    expect(v5Res.data.usage).toEqual({
+      inputTokens: 8,
+      outputTokens: 12,
+      totalTokens: 20,
+    });
+
+    const badLcEngine = createFallback<AdapterInput, NormalizedAIResponse>({
+      providers: [
+        fromLangChain(
+          { invoke: async () => ({ content: undefined }) },
+          { model: "gpt-4o-mini" }
+        ),
+      ],
+    });
+    await expect(
+      badLcEngine.execute({ prompt: "hi", temperature: 0.5 })
+    ).rejects.toThrow("maxTokens or temperature");
+    await expect(badLcEngine.execute("hi")).rejects.toThrow(
+      "langchain#1(unclassified_error)"
+    );
   });
 
   it("handles heterogeneous multi-SDK fallback and AdapterRegistry", async () => {

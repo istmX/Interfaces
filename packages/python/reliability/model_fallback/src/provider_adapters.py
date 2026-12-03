@@ -7,15 +7,16 @@ Uses duck-typed protocols so adapters work without forcing heavy SDK dependencie
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
-from .fallback_provider import ProviderContext, ProviderDefinition
+from .fallback_provider import InvalidRequestError, ProviderContext, ProviderDefinition
 
 
 @dataclass(slots=True)
@@ -37,6 +38,7 @@ class NormalizedAIResponse:
 
 
 AdapterInput = str | Mapping[str, Any]
+AdapterProvider = ProviderDefinition[AdapterInput, NormalizedAIResponse, Any, Any]
 
 
 @dataclass(slots=True)
@@ -68,8 +70,10 @@ class BaseProviderAdapter(ABC):
     def _resolve_prompt(self, input_data: AdapterInput) -> ResolvedPrompt:
         if isinstance(input_data, str):
             return ResolvedPrompt(prompt=input_data)
+        if not isinstance(input_data, Mapping) or "prompt" not in input_data or not isinstance(input_data["prompt"], str):
+            raise InvalidRequestError('Adapter input must be a string or a mapping containing a string "prompt".')
         return ResolvedPrompt(
-            prompt=str(input_data["prompt"]),
+            prompt=input_data["prompt"],
             system=input_data.get("system"),
             max_tokens=input_data.get("max_tokens"),
             temperature=input_data.get("temperature"),
@@ -83,7 +87,7 @@ class BaseProviderAdapter(ABC):
     ) -> NormalizedAIResponse:
         ...
 
-    def to_provider(self) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+    def to_provider(self) -> AdapterProvider:
         """Converts this adapter into a `ProviderDefinition` for `create_fallback`."""
         return ProviderDefinition(
             id=self._id,
@@ -135,6 +139,8 @@ class OpenAICompatibleAdapter(BaseProviderAdapter):
             raw = await create_fn(**kwargs)
         else:
             raw = await asyncio.to_thread(create_fn, **kwargs)
+            if inspect.isawaitable(raw):
+                raw = await raw
 
         text = ""
         choices = getattr(raw, "choices", None)
@@ -194,6 +200,8 @@ class AnthropicAdapter(BaseProviderAdapter):
             raw = await create_fn(**kwargs)
         else:
             raw = await asyncio.to_thread(create_fn, **kwargs)
+            if inspect.isawaitable(raw):
+                raw = await raw
 
         text = ""
         for block in getattr(raw, "content", []) or []:
@@ -236,11 +244,14 @@ class GeminiRestAdapter(BaseProviderAdapter):
         self._api_key = api_key
         self._base_url = base_url
 
-    def _sync_post(self, url: str, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+    def _sync_post(self, url: str, payload: dict[str, Any], api_key: str, timeout_s: float) -> dict[str, Any]:
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
             method="POST",
         )
         try:
@@ -273,15 +284,17 @@ class GeminiRestAdapter(BaseProviderAdapter):
                 gen_cfg["temperature"] = resolved.temperature
             payload["generationConfig"] = gen_cfg
 
-        url = f"{self._base_url}/models/{ctx.model}:generateContent?key={key}"
-        raw = await asyncio.to_thread(self._sync_post, url, payload, ctx.timeout_s)
+        url = f"{self._base_url}/models/{ctx.model}:generateContent"
+        raw = await asyncio.to_thread(self._sync_post, url, payload, key, ctx.timeout_s)
 
-        text = ""
+        text_parts: list[str] = []
         candidates = raw.get("candidates") or []
         if candidates:
             parts = (candidates[0].get("content") or {}).get("parts") or []
-            if parts:
-                text = parts[0].get("text", "") or ""
+            for part in parts:
+                if isinstance(part, Mapping) and not part.get("thought") and isinstance(part.get("text"), str):
+                    text_parts.append(part["text"])
+        text = "".join(text_parts)
 
         usage_meta = raw.get("usageMetadata")
         usage = (
@@ -344,17 +357,17 @@ class AdapterRegistry:
     """Registry for custom Python provider adapter factories."""
 
     def __init__(self) -> None:
-        self._factories: dict[str, Callable[[dict[str, Any]], ProviderDefinition[AdapterInput, NormalizedAIResponse]]] = {}
+        self._factories: dict[str, Callable[[dict[str, Any]], AdapterProvider]] = {}
 
     def register(
         self,
         name: str,
-        factory: Callable[[dict[str, Any]], ProviderDefinition[AdapterInput, NormalizedAIResponse]],
+        factory: Callable[[dict[str, Any]], AdapterProvider],
     ) -> AdapterRegistry:
         self._factories[name] = factory
         return self
 
-    def create(self, name: str, config: dict[str, Any]) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+    def create(self, name: str, config: dict[str, Any]) -> AdapterProvider:
         factory = self._factories.get(name)
         if factory is None:
             raise KeyError(f'Adapter "{name}" is not registered.')
@@ -368,7 +381,7 @@ def from_openai(
     id: str = "openai",
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for OpenAI Python SDK clients."""
     return OpenAICompatibleAdapter(
         client, model=model, id=id, timeout_ms=timeout_ms, max_retries=max_retries
@@ -382,7 +395,7 @@ def from_groq(
     id: str = "groq",
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for Groq Python SDK clients."""
     return OpenAICompatibleAdapter(
         client, model=model, id=id, timeout_ms=timeout_ms, max_retries=max_retries
@@ -396,7 +409,7 @@ def from_xai(
     id: str = "xai-grok",
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for xAI Grok (OpenAI-compatible) clients."""
     return OpenAICompatibleAdapter(
         client, model=model, id=id, timeout_ms=timeout_ms, max_retries=max_retries
@@ -411,7 +424,7 @@ def from_anthropic(
     max_tokens: int = 1024,
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for Anthropic Python SDK clients."""
     return AnthropicAdapter(
         client,
@@ -431,7 +444,7 @@ def from_gemini(
     base_url: str = "https://generativelanguage.googleapis.com/v1beta",
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for Google Gemini REST API (zero SDK required)."""
     return GeminiRestAdapter(
         model=model,
@@ -450,7 +463,7 @@ def from_langchain(
     id: str = "langchain",
     timeout_ms: float | None = None,
     max_retries: int | None = None,
-) -> ProviderDefinition[AdapterInput, NormalizedAIResponse]:
+) -> AdapterProvider:
     """1-line helper for LangChain runnables and chat models."""
     return LangChainAdapter(
         runnable, model=model, id=id, timeout_ms=timeout_ms, max_retries=max_retries

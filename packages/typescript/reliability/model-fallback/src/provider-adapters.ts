@@ -6,9 +6,10 @@
  * without forcing heavy runtime dependencies into your core bundle.
  */
 
-import type {
-  ProviderContext,
-  ProviderDefinition,
+import {
+  ConfigurationError,
+  type ProviderContext,
+  type ProviderDefinition,
 } from "./fallback-provider";
 
 /** Token usage metadata normalized across providers. */
@@ -110,7 +111,7 @@ export interface OpenAICompatibleClient {
           max_tokens?: number;
           temperature?: number;
         },
-        options?: { signal?: AbortSignal }
+        options?: { signal?: AbortSignal; maxRetries?: number }
       ): Promise<{
         choices?: Array<{ message?: { content?: string | null } }>;
         usage?: {
@@ -154,7 +155,7 @@ export class OpenAICompatibleAdapter extends BaseProviderAdapter<
         max_tokens: maxTokens,
         temperature,
       },
-      { signal: ctx.signal }
+      { signal: ctx.signal, maxRetries: 0 }
     );
 
     return {
@@ -182,7 +183,7 @@ export interface AnthropicClient {
         temperature?: number;
         messages: Array<{ role: "user"; content: string }>;
       },
-      options?: { signal?: AbortSignal }
+      options?: { signal?: AbortSignal; maxRetries?: number }
     ): Promise<{
       content?: Array<{ type: string; text?: string }>;
       usage?: { input_tokens?: number; output_tokens?: number };
@@ -220,7 +221,7 @@ export class AnthropicAdapter extends BaseProviderAdapter<
         temperature,
         messages: [{ role: "user", content: prompt }],
       },
-      { signal: ctx.signal }
+      { signal: ctx.signal, maxRetries: 0 }
     );
 
     const textBlock = raw.content?.find((block) => block.type === "text");
@@ -292,11 +293,14 @@ export class GeminiFetchAdapter extends BaseProviderAdapter<
     }
 
     const res = await fetch(
-      `${this.baseUrl}/models/${ctx.model}:generateContent?key=${key}`,
+      `${this.baseUrl}/models/${ctx.model}:generateContent`,
       {
         method: "POST",
         signal: ctx.signal,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key,
+        },
         body: JSON.stringify(body),
       }
     );
@@ -309,7 +313,9 @@ export class GeminiFetchAdapter extends BaseProviderAdapter<
     }
 
     const raw = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
       usageMetadata?: {
         promptTokenCount?: number;
         candidatesTokenCount?: number;
@@ -317,8 +323,14 @@ export class GeminiFetchAdapter extends BaseProviderAdapter<
       };
     };
 
+    const parts = raw.candidates?.[0]?.content?.parts ?? [];
+    const text = parts
+      .filter((part) => !part.thought && typeof part.text === "string")
+      .map((part) => part.text as string)
+      .join("");
+
     return {
-      text: raw.candidates?.[0]?.content?.parts?.[0]?.text ?? "",
+      text,
       usage: raw.usageMetadata
         ? {
             inputTokens: raw.usageMetadata.promptTokenCount,
@@ -338,10 +350,13 @@ export type VercelGenerateTextFn = (params: {
   system?: string;
   maxTokens?: number;
   temperature?: number;
+  maxRetries?: number;
   abortSignal?: AbortSignal;
 }) => Promise<{
   text: string;
   usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
     promptTokens?: number;
     completionTokens?: number;
     totalTokens?: number;
@@ -385,6 +400,7 @@ export class VercelAIAdapter extends BaseProviderAdapter<
       system,
       maxTokens,
       temperature,
+      maxRetries: 0,
       abortSignal: ctx.signal,
     });
 
@@ -392,8 +408,8 @@ export class VercelAIAdapter extends BaseProviderAdapter<
       text: raw.text,
       usage: raw.usage
         ? {
-            inputTokens: raw.usage.promptTokens,
-            outputTokens: raw.usage.completionTokens,
+            inputTokens: raw.usage.inputTokens ?? raw.usage.promptTokens,
+            outputTokens: raw.usage.outputTokens ?? raw.usage.completionTokens,
             totalTokens: raw.usage.totalTokens,
           }
         : undefined,
@@ -433,9 +449,17 @@ export class LangChainAdapter extends BaseProviderAdapter<
     input: AdapterInput,
     ctx: ProviderContext
   ): Promise<NormalizedAIResponse> {
-    const { prompt, system } = this.resolvePrompt(input);
+    const { prompt, system, maxTokens, temperature } = this.resolvePrompt(input);
+    if (maxTokens !== undefined || temperature !== undefined) {
+      throw new ConfigurationError(
+        "LangChainAdapter does not support per-call maxTokens or temperature; bind them on the runnable instead."
+      );
+    }
     const composed = system ? `${system}\n\n${prompt}` : prompt;
     const raw = await this.runnable.invoke(composed, { signal: ctx.signal });
+    if (raw.content === undefined || raw.content === null) {
+      throw new Error("LangChain runnable returned empty content.");
+    }
     const text =
       typeof raw.content === "string"
         ? raw.content

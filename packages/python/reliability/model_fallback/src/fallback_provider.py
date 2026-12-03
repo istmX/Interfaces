@@ -188,6 +188,24 @@ class MidStreamError(FallbackError):
         self.__cause__ = cause
 
 
+class InvalidRequestError(FallbackError):
+    """Raised when caller input fails validation before or during adapter invocation."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "INVALID_REQUEST")
+
+
+class AllCircuitsOpenError(FallbackError):
+    """Raised when every candidate provider has an open circuit."""
+
+    def __init__(self, remaining_cooldown_ms: float) -> None:
+        super().__init__(
+            f"All provider circuits are open. Retry after {round(remaining_cooldown_ms)}ms.",
+            "ALL_CIRCUITS_OPEN",
+        )
+        self.remaining_cooldown_ms = remaining_cooldown_ms
+
+
 class AllProvidersFailedError(FallbackError):
     """Raised when all candidate providers fail or have open circuits."""
 
@@ -303,9 +321,11 @@ def _extract_retry_after_ms(error: BaseException, now_ms: float) -> float | None
 
 
 class InstanceErrorClassifier:
-    """Classifies timeout and cancellation exceptions."""
+    """Classifies invalid request, timeout, and cancellation exceptions."""
 
     def classify(self, error: BaseException, now_ms: float) -> ClassifiedError | None:
+        if isinstance(error, InvalidRequestError):
+            return ClassifiedError(disposition="fatal", reason="invalid_request")
         if isinstance(error, (ProviderTimeoutError, asyncio.TimeoutError, TimeoutError)):
             return ClassifiedError(disposition="retry", reason="timeout")
         if isinstance(error, asyncio.CancelledError):
@@ -656,7 +676,7 @@ class FallbackEngine(Generic[TInput, TOutput, TChunk, TConfig]):
         self._default_timeout_ms = timeout_ms
         self._default_max_retries = retry_cfg.max_retries
         self._now = now_ms or (lambda: time.monotonic() * 1000.0)
-        self._classify_error = classify_error or (lambda err: default_classify_error(err, self._now()))
+        self._classify_error = classify_error or default_classify_error
         self._backoff = backoff_strategy or ExponentialBackoffStrategy(
             base_delay_ms=retry_cfg.base_delay_ms,
             max_delay_ms=retry_cfg.max_delay_ms,
@@ -692,6 +712,15 @@ class FallbackEngine(Generic[TInput, TOutput, TChunk, TConfig]):
         attempts: list[AttemptRecord] = []
         primary_id = self._providers[0].id
         candidates = self._router.select_providers(self._providers, self.health)
+        if not candidates:
+            remaining = min(
+                (
+                    max(0.0, self.health._cooldown_ms - (self._now() - (self.health.get_snapshot(p.id).opened_at_ms or 0.0)))
+                    for p in self._providers
+                ),
+                default=0.0,
+            )
+            raise AllCircuitsOpenError(remaining)
 
         for p_index, provider in enumerate(candidates):
             if provider.execute is None:
@@ -745,6 +774,8 @@ class FallbackEngine(Generic[TInput, TOutput, TChunk, TConfig]):
                         attempts=attempts,
                     )
                 except BaseException as exc:
+                    if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                        raise
                     classified = self._classify_error(exc)
                     record = AttemptRecord(
                         provider_id=provider.id,
@@ -787,6 +818,15 @@ class FallbackEngine(Generic[TInput, TOutput, TChunk, TConfig]):
         """Streams chunks across providers; falls back only before any chunk is emitted."""
         attempts: list[AttemptRecord] = []
         candidates = self._router.select_providers(self._providers, self.health)
+        if not candidates:
+            remaining = min(
+                (
+                    max(0.0, self.health._cooldown_ms - (self._now() - (self.health.get_snapshot(p.id).opened_at_ms or 0.0)))
+                    for p in self._providers
+                ),
+                default=0.0,
+            )
+            raise AllCircuitsOpenError(remaining)
 
         for p_index, provider in enumerate(candidates):
             if provider.stream is None:
@@ -833,6 +873,8 @@ class FallbackEngine(Generic[TInput, TOutput, TChunk, TConfig]):
                     self._record_success(provider.id)
                     return
                 except BaseException as exc:
+                    if isinstance(exc, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                        raise
                     if chunks_emitted > 0:
                         self._record_failure(provider.id)
                         raise MidStreamError(provider.id, chunks_emitted, exc) from exc
