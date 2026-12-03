@@ -1,0 +1,17 @@
+{
+  "name": "@istmx/rate-limiter",
+  "version": "0.1.0",
+  "description": "Source-first, storage-independent rate limiter and concurrency limiter for AI applications and backend systems.",
+  "type": "module",
+  "main": "./src/rate-limiter.ts",
+  "types": "./src/rate-limiter.ts",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
+  }
+}

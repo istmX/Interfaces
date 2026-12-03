@@ -1,0 +1,24 @@
+{
+  "name": "rate-limiter",
+  "version": "0.1.0",
+  "language": "typescript",
+  "category": "reliability",
+  "title": "Rate Limiter",
+  "description": "Universal rate limiter (Token Bucket, Fixed Window, Sliding Window, Leaky Bucket, Concurrency Limiter) plus optional AI-native plan/token rate limiter.",
+  "install": {
+    "defaultDir": "utils",
+    "packageManagers": ["pnpm", "npm", "yarn", "bun"],
+    "files": [
+      {
+        "source": "src/rate-limiter.ts",
+        "target": "utils/rate-limiter.ts"
+      },
+      {
+        "source": "src/ai-rate-limiter.ts",
+        "target": "utils/ai-rate-limiter.ts"
+      }
+    ],
+    "dependencies": [],
+    "devDependencies": ["vitest", "typescript"]
+  }
+}

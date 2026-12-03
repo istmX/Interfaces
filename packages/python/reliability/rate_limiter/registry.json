@@ -1,0 +1,24 @@
+{
+  "name": "rate-limiter",
+  "version": "0.1.0",
+  "language": "python",
+  "category": "reliability",
+  "title": "Rate Limiter",
+  "description": "Universal rate limiter (Token Bucket, Fixed Window, Sliding Window, Leaky Bucket, Concurrency Limiter) plus optional AI-native plan/token rate limiter.",
+  "install": {
+    "defaultDir": "interfaces",
+    "packageManagers": ["uv", "pip"],
+    "files": [
+      {
+        "source": "src/rate_limiter.py",
+        "target": "interfaces/rate_limiter.py"
+      },
+      {
+        "source": "src/ai_rate_limiter.py",
+        "target": "interfaces/ai_rate_limiter.py"
+      }
+    ],
+    "dependencies": [],
+    "devDependencies": ["pytest", "pytest-asyncio"]
+  }
+}
