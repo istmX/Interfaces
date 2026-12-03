@@ -1,3 +1,3 @@
 packages:
-  - "packages/typescript/*"
+  - "packages/typescript/**"
   - "landing"
