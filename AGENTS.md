@@ -233,6 +233,10 @@ We will first establish independent implementations, test them rigorously, and d
 6. Include documentation with implementations.
 7. Make resources discoverable by AI agents.
 8. Keep the architecture modular.
+9. Heavy internals, minimal usage surface: keep advanced patterns, concurrency guards, and edge-case safety inside the Interface while exposing a tiny, declarative 2–5 line public API with sensible defaults (e.g. `createFallback({ providers: [...] })`, `rateLimit({ limit: 60, window: "1m" })`).
+10. Balanced, purposeful code: keep implementations clean, well-structured, and properly factored—never bloated with unnecessary abstractions, and never stripped down into fragile toy snippets.
+11. Composable interoperability: every Interface must connect naturally with sibling Interfaces (e.g., `RateLimitExceededError` exposes HTTP `status: 429` + `Retry-After` so `FallbackEngine` handles it natively; `AIRateLimiter.guard()` auto-reconciles `usage.totalTokens` from `FallbackEngine` and provider adapters).
+12. IstmX-native registry: distribute source-first files via `registry.json` supporting `pnpm`, `npm`, `yarn`, and `bun` for TypeScript and `uv` and `pip` for Python, with zero forced external AI SDK dependencies.
 
 ### Testing philosophy
 
@@ -262,6 +266,21 @@ Testing should cover:
 Tests should be reproducible and automated wherever possible.
 
 An implementation should not be considered reliable simply because it works in one successful example.
+
+### Production Reliability Test Matrix
+
+Before any Interface is marked production-ready (in both TypeScript and Python), it must be tested independently and in combination across these 8 core areas:
+
+| Area | Important scenario |
+| --- | --- |
+| Distributed consistency | Multiple application instances sharing Redis quotas |
+| Race conditions | Simultaneous requests reaching the exact quota boundary |
+| Reconciliation | Refunds, overages, and duplicate reconciliation calls |
+| Provider fallback | Authentication errors, timeouts, `429`s, and malformed responses |
+| Streaming | Provider failure halfway through a streamed response |
+| Retry safety | Avoid duplicate non-idempotent operations |
+| Plan caching | Plan changes, cache expiry, and stale billing information |
+| Recovery | Redis outage and provider circuit recovery |
 
 ## 7. Initial Development Roadmap
 
