@@ -1,0 +1,64 @@
+{
+  "$schema": "https://istmx.dev/schema/registry.json",
+  "name": "load-balancer",
+  "language": "python",
+  "category": "reliability",
+  "packageManagers": ["uv", "pip"],
+  "dependencies": [],
+  "items": [
+    {
+      "name": "load-balancer",
+      "description": "Core AI load balancer with health/cooldown tracking, circuit breaking, streaming lease management, and round-robin, weighted, least-loaded, and lowest-latency strategies.",
+      "files": [
+        {
+          "path": "src/core.py",
+          "target": "interfaces/load_balancer/core.py"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-query-router",
+      "description": "Query-complexity and cost-tier router that routes simple requests to smaller models and sheds load from saturated flagship tiers.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/query_router.py",
+          "target": "interfaces/load_balancer/query_router.py"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-sticky",
+      "description": "Consistent-hashing sticky session strategy for multi-turn agents and prompt-cache locality.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/sticky.py",
+          "target": "interfaces/load_balancer/sticky.py"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-budget",
+      "description": "RPM and TPM headroom-aware strategy for balancing across multiple API keys or org quotas.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/budget.py",
+          "target": "interfaces/load_balancer/budget.py"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-workers",
+      "description": "Concurrency-capped worker pool with bounded queue for MCP tools, sandboxes, embeddings, image/voice workers, and local GPU nodes.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/workers.py",
+          "target": "interfaces/load_balancer/workers.py"
+        }
+      ]
+    }
+  ]
+}

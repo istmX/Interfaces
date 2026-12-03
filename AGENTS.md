@@ -233,10 +233,12 @@ We will first establish independent implementations, test them rigorously, and d
 6. Include documentation with implementations.
 7. Make resources discoverable by AI agents.
 8. Keep the architecture modular.
-9. Heavy internals, minimal usage surface: keep advanced patterns, concurrency guards, and edge-case safety inside the Interface while exposing a tiny, declarative 2–5 line public API with sensible defaults (e.g. `createFallback({ providers: [...] })`, `rateLimit({ limit: 60, window: "1m" })`).
+9. Heavy internals, clean declarative usage surface: keep advanced patterns, concurrency guards, and edge-case safety inside the Interface while exposing a concise, declarative public API with sensible defaults—compact enough to stay effortless (e.g. `createFallback({ providers: [...] })`, `rateLimit({ limit: 60, window: "1m" })`), yet flexible enough for richer configurations without artificial line caps.
 10. Balanced, purposeful code: keep implementations clean, well-structured, and properly factored—never bloated with unnecessary abstractions, and never stripped down into fragile toy snippets.
 11. Composable interoperability: every Interface must connect naturally with sibling Interfaces (e.g., `RateLimitExceededError` exposes HTTP `status: 429` + `Retry-After` so `FallbackEngine` handles it natively; `AIRateLimiter.guard()` auto-reconciles `usage.totalTokens` from `FallbackEngine` and provider adapters).
 12. IstmX-native registry: distribute source-first files via `registry.json` supporting `pnpm`, `npm`, `yarn`, and `bun` for TypeScript and `uv` and `pip` for Python, with zero forced external AI SDK dependencies.
+13. Modular design patterns, classes, and interfaces: structure Interfaces into focused, independently installable files backed by explicit TypeScript interfaces / Python Protocols, classes, and standard design patterns (Strategy, Router, Adapter, Pool) so users only copy the modules they need.
+14. Docstrings and JSDoc over inline noise: document public classes, interfaces, methods, and functions using JSDoc (`/** ... */`) in TypeScript and docstrings (`"""..."""`) in Python. Never flood code with basic or obvious comments; keep inline comments strictly for non-obvious *why* explanations.
 
 ### Testing philosophy
 

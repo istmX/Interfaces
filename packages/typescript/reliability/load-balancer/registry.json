@@ -1,0 +1,64 @@
+{
+  "$schema": "https://istmx.dev/schema/registry.json",
+  "name": "load-balancer",
+  "language": "typescript",
+  "category": "reliability",
+  "packageManagers": ["pnpm", "npm", "yarn", "bun"],
+  "dependencies": [],
+  "items": [
+    {
+      "name": "load-balancer",
+      "description": "Core AI load balancer with health/cooldown tracking, circuit breaking, streaming lease management, and round-robin, weighted, least-loaded, and lowest-latency strategies.",
+      "files": [
+        {
+          "path": "src/core.ts",
+          "target": "interfaces/load-balancer/core.ts"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-query-router",
+      "description": "Query-complexity and cost-tier router that routes simple requests to smaller models and sheds load from saturated flagship tiers.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/query-router.ts",
+          "target": "interfaces/load-balancer/query-router.ts"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-sticky",
+      "description": "Consistent-hashing sticky session strategy for multi-turn agents and prompt-cache locality.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/sticky.ts",
+          "target": "interfaces/load-balancer/sticky.ts"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-budget",
+      "description": "RPM and TPM headroom-aware strategy for balancing across multiple API keys or org quotas.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/budget.ts",
+          "target": "interfaces/load-balancer/budget.ts"
+        }
+      ]
+    },
+    {
+      "name": "load-balancer-workers",
+      "description": "Concurrency-capped worker pool with bounded queue for MCP tools, sandboxes, embeddings, image/voice workers, and local GPU nodes.",
+      "registryDependencies": ["load-balancer"],
+      "files": [
+        {
+          "path": "src/workers.ts",
+          "target": "interfaces/load-balancer/workers.ts"
+        }
+      ]
+    }
+  ]
+}
