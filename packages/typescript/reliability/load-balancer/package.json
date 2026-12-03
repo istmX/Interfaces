@@ -1,0 +1,16 @@
+{
+  "name": "@istmx/load-balancer",
+  "version": "0.1.0",
+  "description": "Modular AI load balancer with strategy, query-tier routing, sticky sessions, budget awareness, and worker pools.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.0"
+  }
+}

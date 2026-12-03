@@ -1,0 +1,16 @@
+[project]
+name = "istmx-load-balancer"
+version = "0.1.0"
+description = "Modular AI load balancer with strategies, query-tier routing, sticky sessions, budget awareness, and worker pools."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.24.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"

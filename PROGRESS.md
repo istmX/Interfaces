@@ -36,8 +36,20 @@
   - Full parity in `src/rate_limiter.py` and `src/ai_rate_limiter.py` with `_KeyedLock`, `rate_limit()`, `AIRateLimiter`, `guard()`, and `RedisRateLimitStore`.
   - Verified with **5 / 5** `pytest` tests including 3-instance Redis consistency, 100-request concurrency race, plan caching, multi-modality isolation, and Python `FallbackEngine` integration.
 
+### 5. Priority 2 — Modular AI Load Balancer (`feat/load-balancer`)
+- **TypeScript (`packages/typescript/reliability/load-balancer/`):**
+  - Modular source-first files with self-contained types inside `src/core.ts` (no separate `types.ts` file) and independent `registry.json` entries:
+    - `src/core.ts`: `LoadBalancer`, `createLoadBalancer`, `429` cooldown (`Retry-After`), circuit breaker, streaming concurrency leases, `RoundRobinStrategy`, `WeightedStrategy`, `LeastLoadedStrategy`, `LowestLatencyStrategy`, `LoadBalancerExhaustedError`.
+    - `src/query-router.ts`: `QueryComplexityRouter` / `createQueryRouter` (routes simple queries to smaller models and sheds saturated flagship load to smaller tiers).
+    - `src/sticky.ts`: `StickySessionStrategy` / `stickySession` (consistent rendezvous hashing by `sessionId` / `agentId` for prompt-cache locality).
+    - `src/budget.ts`: `BudgetAwareStrategy` / `budgetAware` (RPM/TPM headroom distribution).
+    - `src/workers.ts`: `WorkerPoolBalancer` / `createWorkerPool` (queued concurrency-capped pools for MCP tools, sandboxes, embeddings, image/voice workers, and local GPU nodes).
+  - Verified with **9 / 9** Vitest tests including `AIRateLimiter` and `FallbackEngine` composition.
+- **Python (`packages/python/reliability/load_balancer/`):**
+  - Full parity across `src/core.py`, `src/query_router.py`, `src/sticky.py`, `src/budget.py`, `src/workers.py`, and modular `registry.json`.
+  - Verified with **4 / 4** `pytest` tests including Python `AIRateLimiter` and `FallbackEngine` integration.
+
 ---
 
 ## Up Next
-1. **AI Load Balancer** (Priority 2 — weighted, latency-aware, cost/quota-aware routing across providers & endpoints, composing directly with `FallbackEngine` and `RateLimiter`).
-2. **Website & Documentation** (rename `landing` → `website` once dev server lock is closed, and build full documentation + interactive examples).
+1. **Website & Documentation** (rename `landing` → `website` once dev server lock is closed, and build full documentation + interactive examples).
