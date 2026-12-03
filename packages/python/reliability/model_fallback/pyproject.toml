@@ -1,0 +1,17 @@
+[project]
+name = "istmx-model-fallback"
+version = "0.1.0"
+description = "Source-first, standalone AI model provider fallback for Python."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.24.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]

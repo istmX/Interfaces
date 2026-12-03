@@ -1,0 +1,24 @@
+{
+  "name": "model-fallback",
+  "version": "0.1.0",
+  "language": "python",
+  "category": "reliability",
+  "title": "Model Provider Fallback",
+  "description": "Source-first, standalone AI model provider fallback with Chain-of-Responsibility error classification, State-pattern circuit breaker, Min-Heap adaptive routing, retries, timeouts, and streaming.",
+  "install": {
+    "defaultDir": "interfaces",
+    "packageManagers": ["uv", "pip"],
+    "files": [
+      {
+        "source": "src/fallback_provider.py",
+        "target": "interfaces/fallback_provider.py"
+      },
+      {
+        "source": "src/provider_adapters.py",
+        "target": "interfaces/provider_adapters.py"
+      }
+    ],
+    "dependencies": [],
+    "devDependencies": ["pytest", "pytest-asyncio"]
+  }
+}

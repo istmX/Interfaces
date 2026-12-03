@@ -1,0 +1,24 @@
+{
+  "name": "model-fallback",
+  "version": "0.1.0",
+  "language": "typescript",
+  "category": "reliability",
+  "title": "Model Provider Fallback",
+  "description": "Source-first, standalone AI model provider fallback with Chain-of-Responsibility error classification, State-pattern circuit breaker, Min-Heap adaptive routing, retries, timeouts, and streaming.",
+  "install": {
+    "defaultDir": "utils",
+    "packageManagers": ["pnpm", "npm", "yarn", "bun"],
+    "files": [
+      {
+        "source": "src/fallback-provider.ts",
+        "target": "utils/fallback-provider.ts"
+      },
+      {
+        "source": "src/provider-adapters.ts",
+        "target": "utils/provider-adapters.ts"
+      }
+    ],
+    "dependencies": [],
+    "devDependencies": ["vitest", "typescript"]
+  }
+}
