@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+:root {
+  /* Light mode core surfaces */
+  --background: #ffffff;
+  --surface: #f8fafc;
+  --surface-elevated: #ffffff;
+  --surface-code: #0b1120;
+  --surface-code-bar: #0f172a;
+
+  /* Borders */
+  --border: #e2e8f0;
+  --border-subtle: #eef2f6;
+  --border-code: #1e293b;
+
+  /* Typography colors */
+  --foreground: #0b1220;
+  --foreground-muted: #475569;
+  --foreground-subtle: #64748b;
+  --muted: #f1f5f9;
+
+  /* Hero gradient surface & on-hero inks */
+  --hero-gradient: linear-gradient(
+    180deg,
+    #030712 0%,
+    #1d4ed8 22%,
+    #08163a 48%,
+    #2563eb 68%,
+    #dbeafe 86%,
+    #ffffff 100%
+  );
+  --on-hero: #ffffff;
+  --on-hero-muted: rgba(255, 255, 255, 0.78);
+  --on-hero-subtle: rgba(255, 255, 255, 0.56);
+  --on-hero-border: rgba(255, 255, 255, 0.16);
+  --on-hero-surface: rgba(255, 255, 255, 0.08);
+
+
+  --brand: #3073f0;
+  --primary: #3073f0;
+  --primary-hover: #3980f5;
+  --primary-active: #2867ec;
+  --primary-border: #1d4ed8;
+  --primary-highlight: #7dacf8;
+  --primary-foreground: #ffffff;
+  --primary-glow: rgba(48, 115, 240, 0.28);
+
+  /* Button & surface effects (istmx-ui tokens for light mode) */
+  --button-border: #cbd5e1;
+  --button-border-hover: #94a3b8;
+  --button-surface-top: #ffffff;
+  --button-surface-bottom: #f8fafc;
+  --effect-white-full: rgba(255, 255, 255, 0.8);
+  --effect-white-24: rgba(255, 255, 255, 0.24);
+  --effect-white-10: rgba(255, 255, 255, 0.1);
+
+  /* Status */
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --status-success: #16a34a;
+  --status-success-soft: rgba(22, 163, 74, 0.12);
+  --status-success-strong: #15803d;
+  --status-warning: #d97706;
+  --status-warning-soft: rgba(217, 119, 6, 0.12);
+  --status-warning-strong: #b45309;
+  --status-error: #dc2626;
+  --status-error-soft: rgba(220, 38, 38, 0.12);
+  --status-error-soft-strong: rgba(220, 38, 38, 0.2);
+  --status-error-deep: #991b1b;
+  --status-error-strong: #b91c1c;
+
+  /* Motion curves (Emil Kowalski design engineering) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Font families (loaded via Fontshare) */
+  --font-display: "Clash Display", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Cabinet Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-code: var(--surface-code);
+  --color-surface-code-bar: var(--surface-code-bar);
+
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-code: var(--border-code);
+
+  --color-foreground: var(--foreground);
+  --color-foreground-muted: var(--foreground-muted);
+  --color-foreground-subtle: var(--foreground-subtle);
+  --color-muted: var(--muted);
+
+  --color-on-hero: var(--on-hero);
+  --color-on-hero-muted: var(--on-hero-muted);
+  --color-on-hero-subtle: var(--on-hero-subtle);
+  --color-on-hero-border: var(--on-hero-border);
+  --color-on-hero-surface: var(--on-hero-surface);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-primary-border: var(--primary-border);
+  --color-primary-highlight: var(--primary-highlight);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-padding-block-start: 4.5rem;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+}
