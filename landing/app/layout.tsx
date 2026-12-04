@@ -4,11 +4,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "IstmX Interfaces — Source-First AI Engineering",
+    default: "IstmX Interfaces — Under Construction",
     template: "%s | IstmX Interfaces",
   },
   description:
-    "Reusable, source-first AI engineering and backend implementations for TypeScript and Python. Find, install, own, and integrate.",
+    "IstmX Interfaces is under construction. We're building source-first tools for the people shaping what comes next.",
   keywords: [
     "IstmX",
     "IstmX Interfaces",
@@ -21,9 +21,9 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "IstmX" }],
   openGraph: {
-    title: "IstmX Interfaces — Source-First AI Engineering",
+    title: "IstmX Interfaces — Under Construction",
     description:
-      "Reusable, source-first AI engineering implementations for TypeScript and Python, built for developers and AI agents.",
+      "IstmX Interfaces is under construction. We're building source-first tools for the people shaping what comes next.",
     type: "website",
   },
 };
