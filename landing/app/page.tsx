@@ -1,5 +1,5 @@
-import { HeroSection } from "@/components/hero-section";
+import { LaunchPage } from "@/components/launch-page";
 
 export default function Home() {
-  return <HeroSection />;
+  return <LaunchPage />;
 }

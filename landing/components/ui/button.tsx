@@ -9,7 +9,8 @@ const buttonVariants = {
     'text-white border-[#1d4ed8] ' +
     'bg-[linear-gradient(to_bottom,#3b82f6,#2563eb)] ' +
     'hover:brightness-110 transition-[filter,opacity] ' +
-    'shadow-[inset_0_1px_0_rgba(255,255,255,0.34)]',
+    'shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_2px_8px_rgba(37,99,235,0.32)] ' +
+    'dark:border-[#3b82f6]/80 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.38),inset_0_-1px_0_rgba(0,0,0,0.2),0_2px_10px_rgba(37,99,235,0.45)]',
 
   secondary:
     'text-foreground border-[var(--button-border)] ' +
@@ -119,8 +120,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={isDisabled}
         aria-busy={loading || undefined}
         whileHover={isDisabled ? undefined : { y: -1 }}
-        whileTap={isDisabled ? undefined : { scale: 0.96 }}
-        transition={{ type: 'spring', duration: 0.25, bounce: 0 }}
+        whileTap={isDisabled ? undefined : { y: 2, scale: 0.985 }}
+        transition={{ type: 'spring', stiffness: 500, damping: 30 }}
         style={
           {
             ...(color ? { '--brand': color } : {}),
@@ -175,3 +176,4 @@ Button.displayName = 'Button'
 
 export { Button, buttonVariants, buttonSizes }
 export type { ButtonProps, ButtonVariant, ButtonSize }
+
